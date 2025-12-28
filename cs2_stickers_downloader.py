@@ -164,6 +164,19 @@ class CS2StickersAPIDownloader:
             'User-Agent': 'CS2-Stickers-API-Downloader/1.0'
         })
     
+    def sanitize_filename(self, filename):
+        """清理文件名，移除 Windows 不允许的字符"""
+        # Windows 不允许的字符: < > : " / \ | ? *
+        invalid_chars = '<>:"/\\|?*'
+        for char in invalid_chars:
+            filename = filename.replace(char, '_')
+        # 移除首尾空格和点号
+        filename = filename.strip(' .')
+        # 移除连续的下划线
+        while '__' in filename:
+            filename = filename.replace('__', '_')
+        return filename
+    
     def download_from_api(self):
         """Download stickers using the API endpoint with progress bars"""
         print("Fetching sticker data from API...")
@@ -183,13 +196,22 @@ class CS2StickersAPIDownloader:
                 # Determine collection/folder name
                 collection_name = "unknown"
                 
-                if 'tournament_event' in sticker and sticker['tournament_event']:
-                    collection_name = f"tournaments/{sticker['tournament_event'].replace(' ', '_')}"
+                # 优先检查 tournament 字段（根据用户提供的 JSON 示例）
+                if 'tournament' in sticker and sticker['tournament']:
+                    if isinstance(sticker['tournament'], dict) and 'name' in sticker['tournament']:
+                        tournament_name = self.sanitize_filename(sticker['tournament']['name'].replace(' ', '_'))
+                    else:
+                        tournament_name = self.sanitize_filename(str(sticker['tournament']).replace(' ', '_'))
+                    collection_name = f"tournaments/{tournament_name}"
+                elif 'tournament_event' in sticker and sticker['tournament_event']:
+                    tournament_name = self.sanitize_filename(sticker['tournament_event'].replace(' ', '_'))
+                    collection_name = f"tournaments/{tournament_name}"
                 elif 'crates' in sticker and sticker['crates']:
-                    crate_name = sticker['crates'][0]['name'].replace(' ', '_').replace('|', '')
+                    crate_name = self.sanitize_filename(sticker['crates'][0]['name'].replace(' ', '_'))
                     collection_name = f"collections/{crate_name}"
                 elif 'type' in sticker:
-                    collection_name = f"types/{sticker['type'].lower()}"
+                    type_name = self.sanitize_filename(sticker['type'].lower())
+                    collection_name = f"types/{type_name}"
                 
                 if collection_name not in collections:
                     collections[collection_name] = []
@@ -214,15 +236,26 @@ class CS2StickersAPIDownloader:
                     overall_pbar.set_description(f"Downloading {collection}")
                     
                     for sticker in stickers_with_images:
-                        # Clean filename
-                        filename = sticker['name'].replace('Sticker | ', '').replace('/', '_').replace('\\', '_')
-                        filename = f"{filename}.png"
+                        # 使用 id 作为文件名（更简洁且无特殊字符问题）
+                        if 'id' in sticker and sticker['id']:
+                            filename = f"{sticker['id']}.png"
+                        else:
+                            # 如果没有 id，回退到使用 name（清理特殊字符）
+                            filename = sticker.get('name', 'unknown').replace('Sticker | ', '').replace('印花 | ', '')
+                            filename = self.sanitize_filename(filename)
+                            filename = f"{filename}.png"
                         local_path = collection_dir / filename
+                        
+                        # 获取显示名称（用于进度条）
+                        display_name = sticker.get('name', filename)
+                        if display_name:
+                            # 清理显示名称中的前缀
+                            display_name = display_name.replace('Sticker | ', '').replace('印花 | ', '')
                         
                         # Skip if exists
                         if local_path.exists():
                             overall_pbar.update(1)
-                            overall_pbar.set_description(f"Skipped: {filename}")
+                            overall_pbar.set_description(f"Skipped: {display_name}")
                             continue
                         
                         # Download without individual file progress
@@ -236,11 +269,11 @@ class CS2StickersAPIDownloader:
                                         f.write(chunk)
                             
                             overall_pbar.update(1)
-                            overall_pbar.set_description(f"Downloaded: {filename}")
+                            overall_pbar.set_description(f"Downloaded: {display_name}")
                             time.sleep(0.1)  # Be nice to the server
                             
                         except Exception as e:
-                            overall_pbar.write(f"✗ Failed to download {filename}: {e}")
+                            overall_pbar.write(f"✗ Failed to download {display_name} ({filename}): {e}")
                             overall_pbar.update(1)
             
             print(f"\n✅ Successfully downloaded stickers!")
